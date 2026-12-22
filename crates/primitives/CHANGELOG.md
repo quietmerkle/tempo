@@ -1,5 +1,11 @@
 # Changelog
 
+## `tempo-primitives@1.19.0`
+
+### Minor Changes
+
+- Renamed `AASigned::populate_key_id` to `populate_secp256k1_key_id`: it and serialization recover only secp256k1 access keys. Every other keychain signature serializes the `keyId` it names without a verification. (by Matthias Seitz, [#10072](https://github.com/tempoxyz/tempo/pull/10072))
+
 ## `tempo-primitives@1.18.0`
 
 ### Minor Changes

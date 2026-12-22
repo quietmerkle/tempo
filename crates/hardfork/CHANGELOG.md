@@ -1,5 +1,8 @@
 # Changelog
 
+## `tempo-hardfork@1.19.0`
+
+
 ## `tempo-hardfork@1.18.0`
 
 ### Patch Changes
