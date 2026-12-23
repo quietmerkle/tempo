@@ -320,6 +320,26 @@ impl TempoTransactionRequest {
             ));
         };
 
+        let eip7702_authorizations = self
+            .inner
+            .authorization_list
+            .iter()
+            .flatten()
+            .map(|authorization| {
+                let signature = authorization
+                    .signature()
+                    .map_err(|_| "Invalid signature in 'authorization_list' entry.")?;
+                Ok::<_, &'static str>(TempoSignedAuthorization::new_unchecked(
+                    authorization.inner().clone(),
+                    signature.into(),
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let eip7702_authorizations = match eip7702_authorizations {
+            Ok(authorizations) => authorizations,
+            Err(message) => return Err(ValueError::new(self, message)),
+        };
+
         let mut calls = self.calls;
         if let Some(to) = self.inner.to {
             calls.push(Call {
@@ -328,6 +348,9 @@ impl TempoTransactionRequest {
                 input: self.inner.input.into_input().unwrap_or_default(),
             });
         }
+
+        let mut tempo_authorization_list = self.tempo_authorization_list;
+        tempo_authorization_list.extend(eip7702_authorizations);
 
         Ok(TempoTransaction {
             chain_id: self.inner.chain_id.unwrap_or(4217),
@@ -341,7 +364,7 @@ impl TempoTransactionRequest {
             fee_token: self.fee_token,
             access_list: self.inner.access_list.unwrap_or_default(),
             calls,
-            tempo_authorization_list: self.tempo_authorization_list,
+            tempo_authorization_list,
             nonce_key: self.nonce_key.unwrap_or_default(),
             key_authorization: self.key_authorization,
         })

@@ -328,9 +328,12 @@ impl IntoWallet<TempoNetwork> for PrivateKeySigner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fillers::Random2DNonceFiller;
     use alloy_consensus::{TxEip1559, TxEip2930, TxEip7702, TxLegacy};
     use alloy_primitives::{B256, Signature};
+    use alloy_provider::{ProviderBuilder, mock::Asserter};
     use alloy_rpc_types_eth::{AccessListItem, Authorization, TransactionRequest};
+    use alloy_signer::SignerSync;
     use tempo_primitives::{
         SignatureType,
         transaction::{
@@ -620,5 +623,84 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(req.output_tx_type(), TempoTxType::AA);
+    }
+
+    fn signed_delegation(authority: &PrivateKeySigner, delegate: Address) -> SignedAuthorization {
+        let authorization = Authorization {
+            chain_id: U256::from(4217),
+            address: delegate,
+            nonce: 0,
+        };
+        let signature = authority
+            .sign_hash_sync(&authorization.signature_hash())
+            .expect("sign authorization");
+        authorization.into_signed(signature)
+    }
+
+    fn aa_request_with_delegation(authorization: SignedAuthorization) -> TempoTransactionRequest {
+        TempoTransactionRequest {
+            inner: TransactionRequest {
+                to: Some(TxKind::Call(Address::repeat_byte(0xDE))),
+                max_fee_per_gas: Some(1_000_000_000),
+                max_priority_fee_per_gas: Some(1),
+                nonce: Some(0),
+                gas: Some(500_000),
+                chain_id: Some(4217),
+                authorization_list: Some(vec![authorization]),
+                ..Default::default()
+            },
+            fee_token: Some(Address::repeat_byte(0x20)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn aa_build_keeps_eip7702_authorization_list() {
+        let authority = PrivateKeySigner::random();
+        let delegate = Address::repeat_byte(0x42);
+        let request = aa_request_with_delegation(signed_delegation(&authority, delegate));
+
+        assert_eq!(request.output_tx_type(), TempoTxType::AA);
+        let TempoTypedTransaction::AA(tx) = request.build_unsigned().expect("buildable AA") else {
+            panic!("expected an AA transaction");
+        };
+
+        assert_eq!(
+            tx.tempo_authorization_list.len(),
+            1,
+            "the EIP-7702 authorization set on the request must not be dropped"
+        );
+        assert_eq!(tx.tempo_authorization_list[0].address, delegate);
+        assert_eq!(
+            tx.tempo_authorization_list[0].recover_authority().unwrap(),
+            authority.address()
+        );
+    }
+
+    #[tokio::test]
+    async fn random_2d_nonce_filler_keeps_eip7702_authorization_list() {
+        let provider = ProviderBuilder::<_, _, TempoNetwork>::default()
+            .filler(Random2DNonceFiller)
+            .connect_mocked_client(Asserter::new());
+        let authority = PrivateKeySigner::random();
+        let mut request =
+            aa_request_with_delegation(signed_delegation(&authority, Address::repeat_byte(0x42)));
+        // A plain EIP-7702 request: no Tempo field is set by the caller.
+        request.fee_token = None;
+        request.inner.nonce = None;
+        assert_eq!(request.output_tx_type(), TempoTxType::Eip7702);
+
+        let filled = provider
+            .fill(request)
+            .await
+            .expect("fill")
+            .try_into_request()
+            .expect("still a request");
+        assert_eq!(filled.output_tx_type(), TempoTxType::AA);
+
+        let TempoTypedTransaction::AA(tx) = filled.build_unsigned().expect("buildable AA") else {
+            panic!("expected an AA transaction");
+        };
+        assert_eq!(tx.tempo_authorization_list.len(), 1);
     }
 }
